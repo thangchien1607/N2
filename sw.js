@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'language-study-';
-const CACHE = CACHE_PREFIX + 'v3';
+const CACHE = CACHE_PREFIX + 'v4';
 const APP_FILES = [
   './', 'index.html', 'japanese.html', 'english.html',
   'Japanese/index.html', 'Japanese/kanji-data.js', 'Japanese/vocab-data.js',

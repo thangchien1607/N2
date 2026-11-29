@@ -150,6 +150,7 @@ rt{font-size:.55em;color:var(--blue);font-family:var(--jp)}
 .qcard .tag{font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
 .qcard .sub{margin-top:8px;min-height:22px}
 .qcard .tag{padding-inline:40px}
+.qinstruction{margin-bottom:12px;color:var(--text-2);font-size:14px}
 .qexample{margin-top:7px;color:var(--text-2);overflow-wrap:anywhere}
 .qcard .spk{position:absolute;top:12px;right:12px}
 .opts{display:grid;grid-template-columns:1fr;gap:8px}

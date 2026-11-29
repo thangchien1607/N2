@@ -15,6 +15,7 @@ const PREFERENCE_RULES = {
     TOPICS.includes(key) && Array.isArray(units) && units.every(unit => Number.isInteger(unit) && unit > 0)),
   "n2w-rev": value => typeof value === "boolean",
   "n2w-qdir": value => ["jv", "vj"].includes(value),
+  "n2w-qkanji-dir": value => ["kh", "hk"].includes(value),
   "n2w-qcount": value => [10, 20, 50, 0].includes(value),
   "n2w-qkanji": value => ["all", "single", "compound"].includes(value),
 };

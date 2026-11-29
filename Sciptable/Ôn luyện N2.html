@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ôn luyện N2</title>
-<meta name="n2-version" content="6">
+<meta name="n2-version" content="7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="N2">
@@ -162,6 +162,7 @@ rt{font-size:.55em;color:var(--blue);font-family:var(--jp)}
 .qcard .tag{font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
 .qcard .sub{margin-top:8px;min-height:22px}
 .qcard .tag{padding-inline:40px}
+.qinstruction{margin-bottom:12px;color:var(--text-2);font-size:14px}
 .qexample{margin-top:7px;color:var(--text-2);overflow-wrap:anywhere}
 .qcard .spk{position:absolute;top:12px;right:12px}
 .opts{display:grid;grid-template-columns:1fr;gap:8px}
@@ -12274,6 +12275,7 @@ const modes = ['card', 'list', 'quiz'];
 const counts = [10, 20, 50, 0];
 const directions = [[forward, forwardLabel], [reverse, reverseLabel]];
 if(isEnglish && supportsSpeech) directions.push(['listen', 'Nghe → Việt']);
+const kanjiDirections = [['kh', 'Kanji → Hiragana'], ['hk', 'Hiragana → Kanji']];
 
 /* ---------- state ---------- */
 const S = {
@@ -12288,6 +12290,7 @@ const S = {
   ddOpen: false,
   quiz: null,
   qdir: store.get(pref('qdir'), forward),
+  qkanjiDir: isEnglish ? null : store.get(pref('qkanji-dir'), 'kh'),
   qcount: store.get(pref('qcount'), 20),
   qkanji: store.get(pref('qkanji'), 'all')
 };
@@ -12299,6 +12302,7 @@ if(!Object.prototype.hasOwnProperty.call(TYPES, S.type)) S.type = defaultType;
 if(!modes.includes(S.mode)) S.mode = 'card';
 if(!counts.includes(S.qcount)) S.qcount = 20;
 if(!directions.some(([id]) => id === S.qdir)) S.qdir = forward;
+if(!isEnglish && !kanjiDirections.some(([id]) => id === S.qkanjiDir)) S.qkanjiDir = 'kh';
 const knownKey = isEnglish ? 'oxford3000-known' : 'n2w-known';
 const legacyIds = store.get('tryn2-known', []);
 const oldGrammar = Array.isArray(legacyIds) ? legacyIds.map(id => 'g' + id) : [];
@@ -12514,6 +12518,52 @@ function renderList(){
 /* ---------- quiz ---------- */
 const normalize = text => text.trim().toLocaleLowerCase();
 const englishQuizItem = c => ({word:c.w, vi:c.m, read:c.pr, pos:c.pos, t:'english', tag:`Từ vựng · Ngày ${c.d}`});
+const toHiragana = text => (text || '').trim().normalize('NFKC')
+  .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+const isHiragana = text => /^[ぁ-ゖー]+$/.test(text);
+const toKanji = () => S.qkanjiDir === 'hk';
+const kanjiTypes = {all:['kanji', 'kword'], single:['kanji'], compound:['kword']};
+const isKanjiItem = item => item.t === 'kanji' || item.t === 'kword';
+let kanjiReadings;
+
+function kunPair(kanji, reading){
+  const suffix = reading.match(/\(([^)]+)\)$/);
+  return [kanji + (suffix?.[1] || ''), reading.replace(/[()]/g, '')];
+}
+function kanjiQuizItems(cards){
+  const items = [];
+  for(const card of cards){
+    const [word, reading] = card.on?.length ? [card.k, card.on[0]] : kunPair(card.k, card.kun?.[0] || '');
+    const read = toHiragana(reading);
+    if(isHiragana(read)){
+      items.push({word, read, vi:card.m, hv:card.hv, t:'kanji', tag:`Chữ đơn · Nhóm ${card._u}`});
+    }
+    for(const example of card.ex || []){
+      const word = example.w;
+      const read = toHiragana(example.r);
+      if(word?.length > 1 && isHiragana(read)){
+        items.push({word, read, vi:example.m, t:'kword', tag:`Từ ghép · Nhóm ${card._u}`});
+      }
+    }
+  }
+  return items;
+}
+function buildKanjiReadings(){
+  const byWord = new Map();
+  function add(word, reading){
+    const read = toHiragana(reading);
+    if(!word || !isHiragana(read)) return;
+    if(!byWord.has(word)) byWord.set(word, new Set());
+    byWord.get(word).add(read);
+  }
+  for(const card of ALL.kanji){
+    for(const read of card.on || []) add(card.k, read.replace(/^-/, ''));
+    for(const read of card.kun || []) add(...kunPair(card.k, read));
+    for(const example of card.ex || []) add(example.w, example.r);
+  }
+  for(const card of ALL.vocab) add(card.w, card.k);
+  return byWord;
+}
 function quizItems(){
   if(isEnglish){
     const unique = new Map();
@@ -12524,12 +12574,19 @@ function quizItems(){
     });
     return [...unique.values()];
   }
+  if(S.type === 'kanji'){
+    const types = kanjiTypes[S.qkanji] || kanjiTypes.all;
+    const unique = new Map();
+    for(const item of kanjiQuizItems(baseCards())){
+      if(!types.includes(item.t)) continue;
+      const key = toKanji() ? JSON.stringify([item.word, item.read]) : item.word;
+      if(!unique.has(key)) unique.set(key, item);
+    }
+    return [...unique.values()];
+  }
   const out = [];
   baseCards().forEach(c => {
-    if(c._t === 'kanji'){
-      if(S.qkanji !== 'compound') out.push({word:c.k, vi:c.m, hv:c.hv, read:[...(c.on || []), ...(c.kun || [])].join('、'), t:'kanji', tag:`Hán tự · Nhóm ${c._u}`});
-      if(S.qkanji !== 'single') (c.ex || []).forEach(e => e.w && e.m && out.push({word:e.w, vi:e.m, hv:'', read:e.r, t:'kword', tag:`Từ ghép của ${c.k} · Nhóm ${c._u}`}));
-    } else if(c._t === 'vocab'){
+    if(c._t === 'vocab'){
       out.push({word:c.w, vi:c.m, hv:c.hv, read:c.k !== c.w ? c.k : '', t:'vocab', tag:`Từ vựng · Trang ${c._u}`});
     } else if(isSupplement(c._t)){
       out.push({word:c.w, vi:c.m, read:c.r, speech:speakText(c), example:c.ex?.[0], t:c._t, tag:c.topic});
@@ -12542,10 +12599,31 @@ function quizItems(){
 function distractorPool(type){
   if(type === 'english') return ALL.d.map(c => ({word:c.w, vi:c.m}));
   if(isSupplement(type)) return ALL[type].map(c => ({word:c.w, vi:c.m}));
-  if(type === 'kanji') return ALL.kanji.map(k => ({word:k.k, vi:k.m}));
-  if(type === 'kword') return ALL.kanji.flatMap(k => (k.ex || []).map(e => ({word:e.w, vi:e.m})));
   if(type === 'vocab') return ALL.vocab.map(v => ({word:v.w, vi:v.m}));
   return ALL.grammar.map(g => ({word:g.p, vi:g.m}));
+}
+function similarity(a, b){
+  let score = a.length === b.length ? 2 : 0;
+  for(let i = 0; i < a.length; i++) if(a[i] === b[i]) score++;
+  return score;
+}
+function buildKanjiQuestion(item, pool){
+  const writing = toKanji();
+  const key = writing ? 'word' : 'read';
+  const right = item[key];
+  const candidates = new Map();
+  for(const other of pool){
+    if(other.word === item.word) continue;
+    // Other valid readings and spellings must not be graded as incorrect.
+    if(writing ? kanjiReadings.get(other.word)?.has(item.read) : kanjiReadings.get(item.word)?.has(other.read)) continue;
+    const value = other[key];
+    if(value === right) continue;
+    const score = similarity(item.read, other.read) + (writing ? similarity(item.word, other.word) : 0);
+    if(score > (candidates.get(value) ?? -1)) candidates.set(value, score);
+  }
+  const wrong = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([value]) => value);
+  const opts = shuffle([right, ...wrong]);
+  return {item, opts, ans:opts.indexOf(right), picked:null};
 }
 function buildQuestion(item, pool){
   const key = S.qdir === reverse ? 'word' : 'vi';
@@ -12570,7 +12648,13 @@ function startQuiz(list){
   if(!items.length) return;
   if(!list && S.qcount && items.length > S.qcount) items = items.slice(0, S.qcount);
   const pools = new Map();
+  if(S.type === 'kanji'){
+    kanjiReadings ||= buildKanjiReadings();
+    const deck = kanjiQuizItems(ALL.kanji);
+    for(const type of kanjiTypes.all) pools.set(type, shuffle(deck.filter(item => item.t === type)));
+  }
   const questions = items.map(item => {
+    if(isKanjiItem(item)) return buildKanjiQuestion(item, pools.get(item.t));
     if(!pools.has(item.t)) pools.set(item.t, shuffle(distractorPool(item.t)));
     return buildQuestion(item, pools.get(item.t));
   });
@@ -12581,15 +12665,20 @@ function renderQuiz(){
   const Q = S.quiz;
   if(!Q){
     const n = quizItems().length;
+    const kanji = S.type === 'kanji';
+    const quizDirections = kanji ? kanjiDirections : directions;
+    const direction = kanji ? S.qkanjiDir : S.qdir;
+    const availability = kanji && !selUnits().length ? 'Chọn ít nhất một nhóm Hán tự để bắt đầu.'
+      : `Có ${n} câu từ phần đã chọn${S.qcount && n > S.qcount ? ` · sẽ lấy ngẫu nhiên ${S.qcount} câu` : ''}.`;
     return `<div class="qset">
       <h2>🎯 Ôn tập trắc nghiệm</h2>
       <div><div class="lbl">Chiều câu hỏi</div><div class="pills">
-        ${directions.map(([k, label]) => `<button class="pill ${S.qdir === k ? 'on' : ''}" data-qdir="${k}">${label}</button>`).join('')}</div></div>
-      ${S.type === 'kanji' ? `<div><div class="lbl">Loại câu hỏi Kanji</div><div class="pills">
+        ${quizDirections.map(([k, label]) => `<button class="pill ${direction === k ? 'on' : ''}" data-qdir="${k}" aria-pressed="${direction === k}">${label}</button>`).join('')}</div></div>
+      ${kanji ? `<div><div class="lbl">Loại câu hỏi Kanji</div><div class="pills">
         ${[['all', 'Tất cả'], ['single', 'Chữ đơn'], ['compound', 'Từ ghép']].map(([k, l]) => `<button class="pill ${S.qkanji === k ? 'on' : ''}" data-qk="${k}">${l}</button>`).join('')}</div></div>` : ''}
       <div><div class="lbl">Số câu</div><div class="pills">
         ${counts.map(k => `<button class="pill ${S.qcount === k ? 'on' : ''}" data-qc="${k}">${k || 'Tất cả'}</button>`).join('')}</div></div>
-      <div style="color:var(--muted);font-size:13px">Có ${n} câu từ phần đã chọn${S.qcount && n > S.qcount ? ` · sẽ lấy ngẫu nhiên ${S.qcount} câu` : ''}.</div>
+      <div style="color:var(--muted);font-size:13px">${availability}</div>
       <button class="nb gold" id="qstart" ${n < 1 ? 'disabled' : ''} style="align-self:flex-start">Bắt đầu ▶</button>
     </div>`;
   }
@@ -12607,24 +12696,30 @@ function renderQuiz(){
     </div>`;
   }
   const q = Q.qs[Q.i], it = q.item, answered = q.picked != null;
-  const listening = S.qdir === 'listen';
+  const kanji = isKanjiItem(it);
+  const listening = !kanji && S.qdir === 'listen';
   const toVietnamese = S.qdir !== reverse;
-  const wordStyle = it.t === 'kanji' ? 'k' : it.t === 'grammar' ? 'g' : isSupplement(it.t) ? 'g pattern' : 'w';
-  const wordPrompt = `<div class="big ${wordStyle}" lang="${isEnglish ? 'en' : 'ja'}" style="${it.t === 'kanji' ? 'font-size:96px' : ''}">${esc(it.word)}</div>`;
-  const prompt = listening ? `<button class="nb" id="qspk">🔊 Nghe từ</button>${answered ? wordPrompt : ''}`
+  const promptWord = kanji && toKanji() ? it.read : it.word;
+  const wordStyle = it.t === 'grammar' ? 'g' : isSupplement(it.t) ? 'g pattern' : 'w';
+  const wordPrompt = `<div class="big ${wordStyle}" lang="${isEnglish ? 'en' : 'ja'}">${esc(promptWord)}</div>`;
+  const instruction = kanji ? `<p class="qinstruction">${toKanji() ? 'Chọn cách viết đúng bằng Kanji.' : 'Chọn cách đọc đúng bằng hiragana.'}</p>` : '';
+  const prompt = kanji ? wordPrompt : listening ? `<button class="nb" id="qspk">🔊 Nghe từ</button>${answered ? wordPrompt : ''}`
     : toVietnamese ? wordPrompt : `<div class="big vi">${esc(it.vi)}</div>`;
   const hint = it.hv || (isEnglish && it.pos);
   const example = it.example && (answered || (toVietnamese && it.t === 'affixes'))
     ? `<div class="qexample"><span lang="ja">${esc(it.example.w)}</span>${answered ? ` · ${esc(it.example.m)}` : ''}</div>` : '';
-  const sub = answered ? `<div class="read">${esc(toVietnamese ? it.read : it.word)}</div>${hint ? `<div class="hv">${esc(hint)}</div>` : ''}`
-    : (!toVietnamese && it.hv ? `<div class="hv">${esc(it.hv)}</div>` : '');
+  const revealed = (kanji ? !toKanji() : toVietnamese) ? it.read : it.word;
+  const sub = answered ? `<div class="read">${esc(revealed)}</div>${hint ? `<div class="hv">${esc(hint)}</div>` : ''}${kanji ? `<div class="qexample">${esc(it.vi)}</div>` : ''}`
+    : (!kanji && !toVietnamese && it.hv ? `<div class="hv">${esc(it.hv)}</div>` : '');
+  const showSpeaker = kanji ? supportsSpeech && answered : !listening && (!isEnglish || toVietnamese || answered);
+  const japaneseOptions = kanji || (!toVietnamese && !isEnglish);
   return `<div class="qhead"><span>Câu ${Q.i + 1} / ${Q.qs.length}</span><span class="sc">✓ ${Q.score}</span></div>
     <div class="bar" style="margin-bottom:14px"><i style="width:${Q.i / Q.qs.length * 100}%"></i></div>
-    <div class="qcard"><div class="tag">${esc(it.tag)}</div>${prompt}<div class="sub">${sub}${example}</div>
-      ${!listening && (!isEnglish || toVietnamese || answered) ? '<button class="nb ico spk" id="qspk" title="Phát âm">🔊</button>' : ''}</div>
+    <div class="qcard"><div class="tag">${esc(it.tag)}</div>${instruction}${prompt}<div class="sub">${sub}${example}</div>
+      ${showSpeaker ? '<button class="nb ico spk" id="qspk" title="Phát âm">🔊</button>' : ''}</div>
     <div class="opts">${q.opts.map((o, i) => {
       const cls = answered ? (i === q.ans ? 'right' : i === q.picked ? 'wrong' : '') : '';
-      return `<button class="opt ${cls}" data-pick="${i}" ${answered ? 'disabled' : ''}><span class="n">${i + 1}</span><span class="x ${!toVietnamese && !isEnglish ? 'jp' : ''}" ${!toVietnamese && isEnglish ? 'lang="en"' : ''}>${esc(o)}</span></button>`;
+      return `<button class="opt ${cls}" data-pick="${i}" ${answered ? 'disabled' : ''}><span class="n">${i + 1}</span><span class="x ${japaneseOptions ? 'jp' : ''}" ${japaneseOptions ? 'lang="ja"' : !toVietnamese && isEnglish ? 'lang="en"' : ''}>${esc(o)}</span></button>`;
     }).join('')}</div>
     ${answered ? `<div class="fb">${q.picked === q.ans ? '✅ <b>Chính xác!</b>' : `❌ Đáp án đúng: <b>${esc(q.opts[q.ans])}</b>`}</div>
       <div class="nav"><button class="nb gold" id="qnext">${Q.i + 1 < Q.qs.length ? 'Câu tiếp →' : 'Xem kết quả'}</button></div>` : ''}
@@ -12635,7 +12730,7 @@ function pick(i){
   if(!q || q.picked != null || Q.done || i < 0 || i >= q.opts.length) return;
   q.picked = i;
   if(i === q.ans) Q.score++;
-  if(S.qdir === forward) speak(q.item.speech || q.item.word);
+  if(!isKanjiItem(q.item) && S.qdir === forward) speak(q.item.speech || q.item.word);
   render();
 }
 function nextQ(){
@@ -12688,7 +12783,18 @@ document.addEventListener('click', e => {
   if(tog){ e.stopPropagation(); const id = tog.dataset.tog; known.has(id) ? known.delete(id) : known.add(id); saveKnown(); render(); return; }
   const j = t.closest('[data-jump]');
   if(j){ S.idx = +j.dataset.jump; S.flip = false; S.mode = 'card'; saveState(); render(); window.scrollTo(0, 0); return; }
-  const qd = t.closest('[data-qdir]'); if(qd){ S.qdir = qd.dataset.qdir; store.set(pref('qdir'), S.qdir); render(); return; }
+  const qd = t.closest('[data-qdir]');
+  if(qd){
+    if(S.type === 'kanji'){
+      S.qkanjiDir = qd.dataset.qdir;
+      store.set(pref('qkanji-dir'), S.qkanjiDir);
+    } else {
+      S.qdir = qd.dataset.qdir;
+      store.set(pref('qdir'), S.qdir);
+    }
+    render();
+    return;
+  }
   const qk = t.closest('[data-qk]'); if(qk){ S.qkanji = qk.dataset.qk; store.set(pref('qkanji'), S.qkanji); render(); return; }
   const qc = t.closest('[data-qc]'); if(qc){ S.qcount = +qc.dataset.qc; store.set(pref('qcount'), S.qcount); render(); return; }
   if(t.closest('#qstart') || t.closest('#qagain')) return startQuiz();
@@ -12696,7 +12802,13 @@ document.addEventListener('click', e => {
   if(t.closest('#qsetup')){ resetQuiz(); render(); return; }
   const pk = t.closest('[data-pick]'); if(pk) return pick(+pk.dataset.pick);
   if(t.closest('#qnext')) return nextQ();
-  if(t.closest('#qspk')){ const it = S.quiz?.qs[S.quiz.i]?.item; it && speak(it.speech || it.word); return; }
+  if(t.closest('#qspk')){
+    const q = S.quiz?.qs[S.quiz.i];
+    if(q && isKanjiItem(q.item)){
+      if(q.picked != null) speak(q.item.read);
+    } else if(q) speak(q.item.speech || q.item.word);
+    return;
+  }
 });
 document.addEventListener('change', e => {
   const t = e.target;
