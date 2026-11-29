@@ -1,20 +1,40 @@
-const CACHE = 'n2-v4';
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'index.html', 'data.js', 'manifest.webmanifest', 'icon.svg'])));
-  self.skipWaiting();
+const CACHE_PREFIX = 'language-study-';
+const CACHE = CACHE_PREFIX + 'v2';
+const APP_FILES = ['./', 'index.html', 'japanese.html', 'english.html', 'data.js', 'english-data.js', 'study.js', 'study.css', 'manifest.webmanifest', 'icon.svg'];
+const APP_URLS = new Set(APP_FILES.map(file => new URL(file, self.registration.scope).href));
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll([...APP_URLS].map(url => new Request(url, {cache: 'reload'})));
+    await self.skipWaiting();
+  })());
 });
-self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
-  self.clients.claim();
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    const oldCaches = keys.filter(key => key === 'n2-v4' || (key.startsWith(CACHE_PREFIX) && key !== CACHE));
+    await Promise.all(oldCaches.map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
-// Mạng trước, lỗi mạng thì dùng bản cache (để cập nhật nội dung mới khi có mạng)
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(
-    fetch(e.request, {cache: 'no-cache'}).then(r => {
-      const copy = r.clone();
-      caches.open(CACHE).then(c => c.put(e.request, copy));
-      return r;
-    }).catch(() => caches.match(e.request))
-  );
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || !APP_URLS.has(request.url)) return;
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const response = await fetch(request, {cache: 'no-cache'});
+      if (response.ok) {
+        await cache.put(request, response.clone()).catch(() => {});
+        return response;
+      }
+      return (await cache.match(request)) ?? response;
+    } catch {
+      return (await cache.match(request)) ?? Response.error();
+    }
+  })());
 });
