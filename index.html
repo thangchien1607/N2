@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a1a1a">
+  <meta name="apple-mobile-web-app-title" content="Ôn ngoại ngữ">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Chọn ngôn ngữ học</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.5 system-ui, sans-serif;
+      background: #1a1a1a;
+      color: #f8f5ef;
+    }
+    * { box-sizing: border-box; }
+    body {
+      display: grid;
+      align-items: center;
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: max(28px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+        max(28px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      background: radial-gradient(ellipse at top, #2d271e, transparent 65%);
+    }
+    main { width: min(100%, 720px); margin-inline: auto; }
+    h1 {
+      margin: 0 0 clamp(22px, 5vw, 38px);
+      font-size: clamp(30px, 6vw, 52px);
+      line-height: 1.12;
+      text-wrap: balance;
+    }
+    nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .course {
+      --accent: #f0d060;
+      --tint: #393021;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 14px;
+      align-items: center;
+      padding: clamp(16px, 4vw, 24px);
+      border: 1px solid #45403a;
+      border-radius: 18px;
+      background: #252422;
+      color: inherit;
+      text-decoration: none;
+    }
+    .course.english { --accent: #b9d3ff; --tint: #27364a; }
+    .course:hover { border-color: var(--accent); background: var(--tint); }
+    .course:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    .course-mark {
+      grid-column: 1 / -1;
+      display: grid;
+      place-items: center;
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      background: var(--tint);
+      color: var(--accent);
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .course-name { display: block; font-size: 22px; font-weight: 700; }
+    .course-detail { display: block; margin-top: 2px; color: #c4beb6; font-size: 14px; }
+    .course-arrow { color: var(--accent); font-size: 22px; }
+    @media (max-width: 540px) {
+      nav { grid-template-columns: minmax(0, 1fr); }
+      .course { grid-template-columns: auto minmax(0, 1fr) auto; }
+      .course-mark { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chọn ngôn ngữ học</h1>
+    <nav aria-label="Khóa học">
+      <a class="course" href="japanese.html">
+        <span class="course-mark" lang="ja" aria-hidden="true">あ</span>
+        <span>
+          <span class="course-name">Tiếng Nhật</span>
+          <span class="course-detail">JLPT N2 · Hán tự, từ vựng, ngữ pháp</span>
+        </span>
+        <span class="course-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="course english" href="english.html">
+        <span class="course-mark" aria-hidden="true">Aa</span>
+        <span>
+          <span class="course-name">Tiếng Anh</span>
+          <span class="course-detail">Từ vựng Oxford 3000</span>
+        </span>
+        <span class="course-arrow" aria-hidden="true">→</span>
+      </a>
+    </nav>
+  </main>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
