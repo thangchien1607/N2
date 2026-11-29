@@ -1,6 +1,12 @@
 const CACHE_PREFIX = 'language-study-';
-const CACHE = CACHE_PREFIX + 'v2';
-const APP_FILES = ['./', 'index.html', 'japanese.html', 'english.html', 'data.js', 'english-data.js', 'study.js', 'study.css', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = CACHE_PREFIX + 'v3';
+const APP_FILES = [
+  './', 'index.html', 'japanese.html', 'english.html',
+  'Japanese/index.html', 'Japanese/kanji-data.js', 'Japanese/vocab-data.js',
+  'Japanese/grammar-data.js', 'Japanese/adverbs-data.js', 'Japanese/affixes-data.js',
+  'English/index.html', 'English/english-data.js',
+  'study.js', 'study.css', 'manifest.webmanifest', 'icon.svg',
+];
 const APP_URLS = new Set(APP_FILES.map(file => new URL(file, self.registration.scope).href));
 
 self.addEventListener('install', event => {

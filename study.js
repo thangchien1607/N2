@@ -1,6 +1,7 @@
 (() => {
 const isEnglish = document.documentElement.dataset.course === 'english';
 const D = window.N2_DATA;
+const workerUrl = new URL('sw.js', document.currentScript.src);
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = {
@@ -16,8 +17,11 @@ const TYPES = isEnglish ? {
 } : {
   kanji:   {label:'Hán Tự',   icon:'字', unit:'Nhóm'},
   vocab:   {label:'Từ Vựng',  icon:'語', unit:'Trang'},
-  grammar: {label:'Ngữ Pháp', icon:'文', unit:'Chương'}
+  grammar: {label:'Ngữ Pháp', icon:'文', unit:'Chương'},
+  adverbs: {label:'Phó từ', icon:'副', unit:'Nhóm'},
+  affixes: {label:'Tiền tố / Hậu tố', icon:'接', unit:'Nhóm'}
 };
+const isSupplement = type => type === 'adverbs' || type === 'affixes';
 const UNITS = Object.fromEntries(Object.keys(TYPES).map(key => [key, []]));
 const posLabels = {n:'Danh từ', v:'Động từ', adj:'Tính từ', adv:'Trạng từ'};
 function buildEnglishDecks(){
@@ -43,6 +47,12 @@ function buildJapaneseDecks(){
   D.vocab.forEach(v => (byV[v.page] ||= []).push({...v, _t:'vocab', id:'v' + v.n, _u:v.page}));
   Object.keys(byV).map(Number).sort((a,b) => a - b).forEach(p => UNITS.vocab.push({id:p, label:'Trang ' + p, cards:byV[p]}));
   D.grammar.forEach(c => UNITS.grammar.push({id:c.n, label:'Chương ' + c.n + ' · ' + c.t, cards:c.items.map(i => ({...i, _t:'grammar', id:'g' + i.id, _u:c.n}))}));
+  for(const [type, prefix] of [['adverbs', 'adv-'], ['affixes', 'affix-']]){
+    D[type].forEach(group => {
+      const cards = group.items.map(item => ({...item, _t:type, id:prefix + item.n, _u:group.n, topic:group.t}));
+      UNITS[type].push({id:group.n, label:`Nhóm ${group.n} · ${group.t}`, cards});
+    });
+  }
 }
 if(isEnglish) buildEnglishDecks(); else buildJapaneseDecks();
 const ALL = Object.fromEntries(Object.entries(UNITS).map(([key, units]) => [key, [...new Set(units.flatMap(u => u.cards))]]));
@@ -148,7 +158,12 @@ function speak(text){
   u.lang = speechLanguage; u.rate = .9; if(voice) u.voice = voice;
   speechSynthesis.speak(u);
 }
-const speakText = c => isEnglish ? c.w : c._t === 'kanji' ? (c.ex?.[0]?.w || c.k) : c._t === 'vocab' ? (c.k || c.w) : (c.j || c.p);
+function speakText(c){
+  if(isEnglish) return c.w;
+  if(isSupplement(c._t)) return c.r.split(/[／/]/, 1)[0].trim().replace(/[（()）]/g, '');
+  if(c._t === 'kanji') return c.ex?.[0]?.w || c.k;
+  return c._t === 'vocab' ? (c.k || c.w) : (c.j || c.p);
+}
 
 /* ---------- render helpers ---------- */
 const ruby = parts => (parts || []).map(([t, r]) => r ? `<ruby>${esc(t)}<rt>${esc(r)}</rt></ruby>` : esc(t)).join('');
@@ -166,6 +181,7 @@ function frontHTML(c){
   }
   if(c._t === 'kanji') return `<span class="tag">${unit}</span><div class="big k">${esc(c.k)}</div>`;
   if(c._t === 'vocab') return `<span class="tag">${unit}</span><div class="big w">${esc(c.w)}</div>`;
+  if(isSupplement(c._t)) return `<span class="tag">${esc(TYPES[c._t].label)} · ${unit}</span><div class="big g pattern" lang="ja">${esc(c.w)}</div>`;
   return `<span class="tag">${unit}</span><div class="big g">${esc(c.p)}</div><div style="margin-top:12px;color:var(--muted);font-size:14px" class="jp">${esc(c.s)}</div>`;
 }
 function backHTML(c){
@@ -191,6 +207,16 @@ function backHTML(c){
       ${c.hv ? `<div class="hv">${esc(c.hv)}</div>` : ''}
       <div class="mean" style="font-size:24px;margin-top:12px">${esc(c.m)}</div></div>`;
   }
+  if(isSupplement(c._t)){
+    const examples = (c.ex || []).map(e => `<div class="ex"><span class="w" lang="ja">${esc(e.w)}</span>${e.r ? `<span class="r" lang="ja">${esc(e.r)}</span>` : ''}<span class="m">${esc(e.m)}</span></div>`).join('');
+    return `<div class="back-head"><div class="big g pattern" lang="ja">${esc(c.w)}</div>
+      ${c.r && c.r !== c.w ? `<div class="read" lang="ja">${esc(c.r)}</div>` : ''}
+      <div class="mean">${esc(c.m)}</div></div>
+      <div class="rows">
+        ${c.s ? `<div class="row"><div class="lb">Cách dùng</div><div>${esc(c.s)}</div></div>` : ''}
+        ${examples ? `<div class="row"><div class="lb">Ví dụ</div>${examples}</div>` : ''}
+      </div>`;
+  }
   return `<div class="back-head"><div class="big g">${esc(c.p)}</div><div class="mean">${esc(c.m)}</div></div>
     <div class="rows">
       <div class="row"><div class="lb">Cấu trúc</div><div class="jp">${esc(c.s)}</div></div>
@@ -208,11 +234,11 @@ function renderSub(){
   const unitLabel = sel.size === 0 ? 'Chưa chọn ' + TYPES[S.type].unit.toLowerCase()
     : sel.size === 1 ? units.find(u => u.id === [...sel][0])?.label.split(' · ')[0]
     : sel.size === units.length ? 'Tất cả ' + TYPES[S.type].unit.toLowerCase() : `Đã chọn ${sel.size} ${TYPES[S.type].unit.toLowerCase()}`;
-  const dd = S.ddOpen ? `<div class="dd-panel" id="ddp">
+  const dd = S.ddOpen ? `<div class="dd-panel ${isSupplement(S.type) ? 'topics' : ''}" id="ddp">
       <div class="dd-top"><button data-dd="all">Chọn tất cả</button><button data-dd="none">Bỏ chọn</button><button data-dd="new">Còn chưa thuộc</button></div>
       <div class="dd-list">${units.map(u => {
         const k = u.cards.filter(c => known.has(c.id)).length;
-        return `<label class="dd-item"><input type="checkbox" data-u="${u.id}" ${sel.has(u.id) ? 'checked' : ''}><span class="t">${esc(u.label)}</span><span class="c"><b>${k}</b>/${u.cards.length}</span></label>`;
+        return `<label class="dd-item"><input type="checkbox" data-u="${u.id}" ${sel.has(u.id) ? 'checked' : ''}><span class="t" title="${esc(u.label)}">${esc(u.label)}</span><span class="c"><b>${k}</b>/${u.cards.length}</span></label>`;
       }).join('')}</div></div>` : '';
   const filterNew = `<label class="chk ${S.onlyNew ? 'on' : ''}"><input type="checkbox" id="onlyNew" ${S.onlyNew ? 'checked' : ''}> Chỉ thẻ chưa thuộc</label>`;
   const flashOnly = S.mode !== 'quiz' ? `
@@ -221,7 +247,7 @@ function renderSub(){
     ${filterNew}
     <button class="ctl ${S.shuffled ? 'shuf' : ''}" id="shuf">🔀 Trộn thẻ</button>` : isEnglish ? filterNew : '';
   $('#subbar').innerHTML = `
-    <select class="ctl" id="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === S.type ? 'selected' : ''}>${t.icon} ${t.label} (${ALL[k].length})</option>`).join('')}</select>
+    <select class="ctl" id="type" aria-label="Phần học">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === S.type ? 'selected' : ''}>${t.icon} ${t.label} (${ALL[k].length})</option>`).join('')}</select>
     <div class="dd"><button class="ctl dd-btn" id="ddb" aria-expanded="${S.ddOpen}">📅 ${esc(unitLabel)} ▾</button>${dd}</div>
     ${flashOnly}`;
   if(S.ddOpen) $('#ddp .dd-list').scrollTop = scroll;
@@ -263,14 +289,16 @@ function listRow(c, i, cur){
     : c._t === 'kanji' ? `<div class="h">${esc(c.hv)}</div><div class="m">${esc(c.m)}</div>`
     : c._t === 'vocab' ? `<div class="r">${c.k !== c.w ? esc(c.k) : ''}${c.hv ? ` <span class="h">${esc(c.hv)}</span>` : ''}</div><div class="m">${esc(c.m)}</div>`
     : `<div class="r">${esc(c.s)}</div><div class="m">${esc(c.m)}</div>`;
-  return `<div class="li ${cur ? 'cur' : ''}" data-jump="${i}"><span class="no">${i + 1}</span><span class="a" ${isEnglish ? 'lang="en"' : ''}>${esc(a)}</span><div class="b">${sub}</div><button class="ok ${known.has(c.id) ? 'on' : ''}" data-tog="${esc(c.id)}" title="Đánh dấu thuộc">✓</button></div>`;
+  const details = isSupplement(c._t) ? `<div class="r" lang="ja">${c.r === c.w ? '' : esc(c.r)}</div><div class="m">${esc(c.m)}</div>` : sub;
+  return `<div class="li ${cur ? 'cur' : ''} ${isSupplement(c._t) ? 'supplement' : ''}" data-jump="${i}"><span class="no">${i + 1}</span><span class="a" lang="${isEnglish ? 'en' : 'ja'}">${esc(a)}</span><div class="b">${details}</div><button class="ok ${known.has(c.id) ? 'on' : ''}" data-tog="${esc(c.id)}" title="Đánh dấu thuộc">✓</button></div>`;
 }
 function renderList(){
   const cards = activeCards();
   if(!cards.length) return emptyHTML();
   const q = S.search.trim().toLowerCase();
-  const rows = cards.map((c, i) => [c, i]).filter(([c]) => !q || [plain(c), c.m, c.k, c.hv, c.s, c.r, c.pr, c.pos].some(x => String(x || '').toLowerCase().includes(q)));
-  const placeholder = isEnglish ? 'Tìm từ tiếng Anh, phiên âm hoặc nghĩa…' : 'Tìm chữ Hán, cách đọc, Hán Việt, nghĩa…';
+  const rows = cards.map((c, i) => [c, i]).filter(([c]) => !q || [plain(c), c.m, c.k, c.hv, c.s, c.r, c.pr, c.pos, c.topic, ...(isSupplement(c._t) ? (c.ex || []).flatMap(e => [e.w, e.r, e.m]) : [])].some(x => String(x || '').toLowerCase().includes(q)));
+  const placeholder = isEnglish ? 'Tìm từ tiếng Anh, phiên âm hoặc nghĩa…'
+    : isSupplement(S.type) ? 'Tìm từ, cách đọc, nghĩa hoặc ví dụ…' : 'Tìm chữ Hán, cách đọc, Hán Việt, nghĩa…';
   return `<input class="search" id="search" placeholder="🔍 ${placeholder}" aria-label="${placeholder}" value="${esc(S.search)}">
     <div class="cnt">${rows.length} / ${cards.length} thẻ · ✓ ${cards.filter(c => known.has(c.id)).length} đã thuộc</div>
     <div id="rows">${rows.map(([c, i]) => listRow(c, i, i === S.idx)).join('')}</div>`;
@@ -296,6 +324,8 @@ function quizItems(){
       if(S.qkanji !== 'single') (c.ex || []).forEach(e => e.w && e.m && out.push({word:e.w, vi:e.m, hv:'', read:e.r, t:'kword', tag:`Từ ghép của ${c.k} · Nhóm ${c._u}`}));
     } else if(c._t === 'vocab'){
       out.push({word:c.w, vi:c.m, hv:c.hv, read:c.k !== c.w ? c.k : '', t:'vocab', tag:`Từ vựng · Trang ${c._u}`});
+    } else if(isSupplement(c._t)){
+      out.push({word:c.w, vi:c.m, read:c.r, speech:speakText(c), example:c.ex?.[0], t:c._t, tag:c.topic});
     } else {
       out.push({word:c.p, vi:c.m, hv:'', read:c.s, t:'grammar', tag:`Ngữ pháp · Chương ${c._u}`});
     }
@@ -304,6 +334,7 @@ function quizItems(){
 }
 function distractorPool(type){
   if(type === 'english') return ALL.d.map(c => ({word:c.w, vi:c.m}));
+  if(isSupplement(type)) return ALL[type].map(c => ({word:c.w, vi:c.m}));
   if(type === 'kanji') return ALL.kanji.map(k => ({word:k.k, vi:k.m}));
   if(type === 'kword') return ALL.kanji.flatMap(k => (k.ex || []).map(e => ({word:e.w, vi:e.m})));
   if(type === 'vocab') return ALL.vocab.map(v => ({word:v.w, vi:v.m}));
@@ -371,15 +402,18 @@ function renderQuiz(){
   const q = Q.qs[Q.i], it = q.item, answered = q.picked != null;
   const listening = S.qdir === 'listen';
   const toVietnamese = S.qdir !== reverse;
-  const wordPrompt = `<div class="big ${it.t === 'kanji' ? 'k' : it.t === 'grammar' ? 'g' : 'w'}" ${isEnglish ? 'lang="en"' : ''} style="${it.t === 'kanji' ? 'font-size:96px' : ''}">${esc(it.word)}</div>`;
+  const wordStyle = it.t === 'kanji' ? 'k' : it.t === 'grammar' ? 'g' : isSupplement(it.t) ? 'g pattern' : 'w';
+  const wordPrompt = `<div class="big ${wordStyle}" lang="${isEnglish ? 'en' : 'ja'}" style="${it.t === 'kanji' ? 'font-size:96px' : ''}">${esc(it.word)}</div>`;
   const prompt = listening ? `<button class="nb" id="qspk">🔊 Nghe từ</button>${answered ? wordPrompt : ''}`
     : toVietnamese ? wordPrompt : `<div class="big vi">${esc(it.vi)}</div>`;
   const hint = it.hv || (isEnglish && it.pos);
+  const example = it.example && (answered || (toVietnamese && it.t === 'affixes'))
+    ? `<div class="qexample"><span lang="ja">${esc(it.example.w)}</span>${answered ? ` · ${esc(it.example.m)}` : ''}</div>` : '';
   const sub = answered ? `<div class="read">${esc(toVietnamese ? it.read : it.word)}</div>${hint ? `<div class="hv">${esc(hint)}</div>` : ''}`
     : (!toVietnamese && it.hv ? `<div class="hv">${esc(it.hv)}</div>` : '');
   return `<div class="qhead"><span>Câu ${Q.i + 1} / ${Q.qs.length}</span><span class="sc">✓ ${Q.score}</span></div>
     <div class="bar" style="margin-bottom:14px"><i style="width:${Q.i / Q.qs.length * 100}%"></i></div>
-    <div class="qcard"><div class="tag">${esc(it.tag)}</div>${prompt}<div class="sub">${sub}</div>
+    <div class="qcard"><div class="tag">${esc(it.tag)}</div>${prompt}<div class="sub">${sub}${example}</div>
       ${!listening && (!isEnglish || toVietnamese || answered) ? '<button class="nb ico spk" id="qspk" title="Phát âm">🔊</button>' : ''}</div>
     <div class="opts">${q.opts.map((o, i) => {
       const cls = answered ? (i === q.ans ? 'right' : i === q.picked ? 'wrong' : '') : '';
@@ -394,7 +428,7 @@ function pick(i){
   if(!q || q.picked != null || Q.done || i < 0 || i >= q.opts.length) return;
   q.picked = i;
   if(i === q.ans) Q.score++;
-  if(S.qdir === forward) speak(q.item.word);
+  if(S.qdir === forward) speak(q.item.speech || q.item.word);
   render();
 }
 function nextQ(){
@@ -455,11 +489,11 @@ document.addEventListener('click', e => {
   if(t.closest('#qsetup')){ resetQuiz(); render(); return; }
   const pk = t.closest('[data-pick]'); if(pk) return pick(+pk.dataset.pick);
   if(t.closest('#qnext')) return nextQ();
-  if(t.closest('#qspk')){ const it = S.quiz?.qs[S.quiz.i]?.item; it && speak(it.word); return; }
+  if(t.closest('#qspk')){ const it = S.quiz?.qs[S.quiz.i]?.item; it && speak(it.speech || it.word); return; }
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if(t.id === 'type'){ S.type = t.value; S.ddOpen = false; S.order = null; return setScope(); }
+  if(t.id === 'type'){ S.type = t.value; S.ddOpen = false; S.order = null; S.search = ''; return setScope(); }
   if(t.id === 'onlyNew'){ S.onlyNew = t.checked; return setScope(); }
   if(t.dataset.u){
     const id = +t.dataset.u, cur = new Set(selUnits());
@@ -520,5 +554,5 @@ if(isEnglish){
   window.addEventListener('hashchange', () => { applyEnglishRoute(); render(); });
 }
 render();
-if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register(workerUrl).catch(() => {});
 })();
